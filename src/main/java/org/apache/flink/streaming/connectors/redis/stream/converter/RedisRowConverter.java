@@ -21,7 +21,11 @@ package org.apache.flink.streaming.connectors.redis.stream.converter;
 import org.apache.flink.api.common.typeinfo.BasicArrayTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.api.java.typeutils.RowTypeInfo;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.core.JsonProcessingException;
 import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.core.type.TypeReference;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.JavaType;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.JsonNode;
 import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.types.Row;
 import org.slf4j.Logger;
@@ -185,6 +189,46 @@ public class RedisRowConverter {
                 } catch (Exception e) {
                     throw new RuntimeException("Failed to parse JSON array", e);
                 }
+            };
+        } else if (fieldType instanceof RowTypeInfo) {
+            RowTypeInfo rowType = (RowTypeInfo) fieldType;
+            String[] names = rowType.getFieldNames();
+            return result -> {
+                /* 1. 外层是 JSON 对象 */
+                Row row = Row.withNames();
+                JsonNode rootNode;
+                try {
+                    rootNode = objectMapper.readTree(result);
+                } catch (JsonProcessingException e) {
+                    return row;
+                }
+                for (int i = 0; i < names.length; i++) {
+                    JsonNode valueNode = rootNode.get(names[i]);
+                    TypeInformation<?> innerType = rowType.getTypeAt(i);
+                    Object javaValue = null;
+
+                    if (valueNode == null || valueNode.isNull()) {
+                        row.setField(names[i], null);
+                    } else if (innerType instanceof RowTypeInfo) {
+                        /* 2. 嵌套 row 继续递归 */
+                        RedisDeserializationConverter innerConv = createDeserializer(innerType);
+                        javaValue = innerConv.deserialize(valueNode.toString());
+                    } else if (valueNode.isArray()) {
+                        /* 3. 嵌套数组 */
+                        javaValue = valueNode.toString();
+                    } else {
+                        /* 3. 基本类型 */
+                        JavaType javaType = objectMapper.getTypeFactory()
+                                .constructType(innerType.getTypeClass());
+                        try {
+                            javaValue = objectMapper.treeToValue(valueNode, javaType);
+                        } catch (JsonProcessingException e) {
+                            return row;
+                        }
+                    }
+                    row.setField(names[i], javaValue);
+                }
+                return row;
             };
         } else {
             throw new UnsupportedOperationException("Unsupported field type: " + fieldType);
