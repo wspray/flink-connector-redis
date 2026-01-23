@@ -33,7 +33,7 @@ public class PlaceholderReplacer {
 
             StringSubstitutor substitutor = new StringSubstitutor(
                     key -> {
-                        Object v = row.getField(key);
+                        Object v = getFieldByPath(row, key);
                         return v == null ? null : v.toString();
                     },
                     DEFAULT_VAR_START,
@@ -48,6 +48,30 @@ public class PlaceholderReplacer {
             LOG.error("PlaceholderReplacer replaceByTag exception: ", e);
             return template;
         }
+    }
+
+    /**
+     * 按点分路径从 Row 里递归取值
+     * eg: row:{"a": {"b": "c"}}, path: "a.b", return: "c"
+     */
+    public static Object getFieldByPath(Row row, String path) {
+        if (row == null || path == null) {
+            return null;
+        }
+        String[] nodes = path.split("\\.");
+        Object cur = row;
+        for (String node : nodes) {
+            if (cur == null) {
+                return null;
+            }
+            if (cur instanceof Row) {
+                cur = ((Row) cur).getField(node);
+            } else {
+                // 非 Row 类型提前中断
+                return null;
+            }
+        }
+        return cur;
     }
 
 //    public static void main(String[] args) {
