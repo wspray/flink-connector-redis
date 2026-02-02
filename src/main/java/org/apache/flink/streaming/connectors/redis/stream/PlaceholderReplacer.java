@@ -2,11 +2,34 @@ package org.apache.flink.streaming.connectors.redis.stream;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.text.StringSubstitutor;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.annotation.JsonInclude;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.core.JsonProcessingException;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.MapperFeature;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.SerializationFeature;
 import org.apache.flink.types.Row;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+import static org.apache.commons.lang3.ObjectUtils.isEmpty;
+
 public class PlaceholderReplacer {
+    // 建议复用 ObjectMapper 实例（线程安全）
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    static {
+        // 等价于 SerializerFeature.WriteMapNullValue：输出 null 值
+        MAPPER.setSerializationInclusion(JsonInclude.Include.ALWAYS);
+
+        // 等价于 SerializerFeature.SortField：按字段名排序
+        MAPPER.configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
+        MAPPER.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+    }
 
     private static final Logger LOG = LoggerFactory.getLogger(PlaceholderReplacer.class);
 
@@ -33,8 +56,8 @@ public class PlaceholderReplacer {
 
             StringSubstitutor substitutor = new StringSubstitutor(
                     key -> {
-                        Object v = getFieldByPath(row, key);
-                        return v == null ? null : v.toString();
+                        Object value = getFieldByPath(row, key);
+                        return objectToString(value);
                     },
                     DEFAULT_VAR_START,
                     DEFAULT_VAR_END,
@@ -72,6 +95,46 @@ public class PlaceholderReplacer {
             }
         }
         return cur;
+    }
+
+    public static String objectToString(Object obj) {
+        if (obj == null) {
+            return StringUtils.EMPTY;
+        }
+        if (obj instanceof Row) {
+            return rowToJsonString((Row) obj);
+        } else {
+            return obj.toString();
+        }
+    }
+
+    public static String rowToJsonString(Row row) {
+        if (row == null) {
+            return StringUtils.EMPTY;
+        }
+        Map<String, Object> map = rowToMap(row);
+        try {
+            return MAPPER.writeValueAsString(map);
+        } catch (JsonProcessingException e) {
+            return StringUtils.EMPTY;
+        }
+    }
+
+    public static Map<String, Object> rowToMap(Row row) {
+        if (row == null) {
+            return Collections.emptyMap();
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+
+        Set<String> fieldNames = row.getFieldNames(true);
+        if (isEmpty(fieldNames)) {
+            return map;
+        }
+        for (String fieldName : fieldNames) {
+            Object val = row.getField(fieldName);
+            map.put(fieldName, val instanceof Row ? rowToMap((Row) val) : val);
+        }
+        return map;
     }
 
 //    public static void main(String[] args) {
