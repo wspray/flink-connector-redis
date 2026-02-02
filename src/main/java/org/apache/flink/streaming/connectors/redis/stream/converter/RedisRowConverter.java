@@ -233,8 +233,8 @@ public class RedisRowConverter {
                         /* 2. 嵌套 row 继续递归 */
                         RedisDeserializationConverter innerConv = createDeserializer(innerType);
                         javaValue = innerConv.deserialize(valueNode.toString());
-                    } else if (valueNode.isArray()) {
-                        /* 3. 嵌套数组 */
+                    } else if (valueNode.isObject() || valueNode.isArray()) {
+                        /* 3. 嵌套 对象/数组 */
                         javaValue = valueNode.toString();
                     } else {
                         /* 3. 基本类型 */
