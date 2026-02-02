@@ -56,7 +56,7 @@ public class RedisResultWrapper {
             row.setField(
                     KEY,
                     RedisRowConverter.dataTypeFromString(
-                            Types.STRING, String.valueOf(keys[0])));
+                            Types.STRING, keys[0]));
             return row;
         }
 
@@ -73,7 +73,7 @@ public class RedisResultWrapper {
             row.setField(
                     KEY,
                     RedisRowConverter.dataTypeFromString(
-                            Types.STRING, String.valueOf(key)));
+                            Types.STRING, key));
             return row;
         }
 
@@ -106,7 +106,7 @@ public class RedisResultWrapper {
                     key,
                     result == null ?
                             null : RedisRowConverter.dataTypeFromString(
-                            type, String.valueOf(result)));
+                            type, result));
         });
         return row;
     }
@@ -127,11 +127,11 @@ public class RedisResultWrapper {
             row.setField(
                     KEY,
                     RedisRowConverter.dataTypeFromString(
-                            Types.STRING, String.valueOf(keys[0])));
+                            Types.STRING, keys[0]));
             row.setField(
                     FIELD,
                     RedisRowConverter.dataTypeFromString(
-                            Types.STRING, String.valueOf(keys[1])));
+                            Types.STRING, keys[1]));
             return row;
         }
 
@@ -151,7 +151,7 @@ public class RedisResultWrapper {
                 row.setField(
                         KEY,
                         RedisRowConverter.dataTypeFromString(
-                                Types.STRING, String.valueOf(keys[0])));
+                                Types.STRING, keys[0]));
                 row.setField(
                         FIELD,
                         RedisRowConverter.dataTypeFromString(
@@ -178,11 +178,11 @@ public class RedisResultWrapper {
             row.setField(
                     KEY,
                     RedisRowConverter.dataTypeFromString(
-                            Types.STRING, String.valueOf(keys[0])));
+                            Types.STRING, keys[0]));
             row.setField(
                     VALUE,
                     RedisRowConverter.dataTypeFromString(
-                            Types.STRING, String.valueOf(keys[1])));
+                            Types.STRING, keys[1]));
 
             row.setField(SCORE, value);
         } else {
@@ -201,11 +201,11 @@ public class RedisResultWrapper {
             row.setField(
                     KEY,
                     RedisRowConverter.dataTypeFromString(
-                            Types.STRING, String.valueOf(keys[0])));
+                            Types.STRING, keys[0]));
             row.setField(
                     SCORE,
                     RedisRowConverter.dataTypeFromString(
-                            Types.DOUBLE, String.valueOf(scoredValue.getScore())));
+                            Types.DOUBLE, scoredValue.getScore()));
             return row;
         }
 

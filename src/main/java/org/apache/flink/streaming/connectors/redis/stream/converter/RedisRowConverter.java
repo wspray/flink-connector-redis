@@ -42,6 +42,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 import static java.lang.Boolean.FALSE;
 import static java.lang.Boolean.TRUE;
@@ -55,6 +56,25 @@ public class RedisRowConverter {
     private static final Logger LOG = LoggerFactory.getLogger(RedisRowConverter.class);
 
     private static final ObjectMapper objectMapper = new ObjectMapper();
+
+    public static Object dataTypeFromString(TypeInformation<?> fieldType, Object result) {
+        if (result == null) {
+            return null;
+        }
+
+        String resultStr;
+        if (result instanceof Map || result instanceof List) {
+            try {
+                resultStr = objectMapper.writeValueAsString(result);
+            } catch (JsonProcessingException e) {
+                throw new RuntimeException("Failed to serialize nested object", e);
+            }
+        } else {
+            resultStr = String.valueOf(result);
+        }
+
+        return dataTypeFromString(fieldType, resultStr); // 调用原 String 版本
+    }
 
     public static Object dataTypeFromString(TypeInformation<?> fieldType, String result) {
         try {
