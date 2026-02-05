@@ -17,7 +17,6 @@ import org.apache.flink.streaming.connectors.redis.mapper.RowRedisQueryMapper;
 import org.apache.flink.types.Row;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,7 +41,10 @@ public class RedisLookupFunctionBuilder<T> {
     private RowRedisQueryMapper redisMapper;
     private Configuration configuration = new Configuration();
     private FlinkConfigBase flinkConfigBase;
-    private Map<String, TypeInformation> map;
+    private LinkedHashMap<String, TypeInformation> targetTypeMap;
+    private LinkedHashMap<String, TypeInformation> valueTypeMap;
+    private Map<String, String> fieldMapping;
+    private Map<String, String> defaultValueMap;
     private RedisJoinConfig joinConfig;
     private RowTypeInfo rowTypeInfo;
 
@@ -60,8 +62,24 @@ public class RedisLookupFunctionBuilder<T> {
         return this;
     }
 
-    public RedisLookupFunctionBuilder<T> setResolvedSchema(Map<String, TypeInformation> map) {
-        this.map = map;
+    public RedisLookupFunctionBuilder<T> setTargetTypeMap(LinkedHashMap<String, TypeInformation> map) {
+        this.targetTypeMap = map;
+        return this;
+    }
+
+    public RedisLookupFunctionBuilder<T> setResolvedSchema(LinkedHashMap<String, TypeInformation> map) {
+        this.valueTypeMap = map;
+        return this;
+    }
+
+    public RedisLookupFunctionBuilder<T> setFieldMapping(Map<String, String> fieldMapping) {
+        this.fieldMapping = fieldMapping;
+        return this;
+    }
+
+
+    public RedisLookupFunctionBuilder<T> setDefaultValueMap(Map<String, String> defaultValueMap) {
+        this.defaultValueMap = defaultValueMap;
         return this;
     }
 
@@ -171,7 +189,8 @@ public class RedisLookupFunctionBuilder<T> {
         if (joinConfig == null) {
             joinConfig = new RedisJoinConfig.Builder().build(); // no cache
         }
-        return new RedisLookupFunction(redisMapper, configuration, flinkConfigBase, map, joinConfig);
+        return new RedisLookupFunction(redisMapper, configuration, flinkConfigBase, targetTypeMap, valueTypeMap,
+                fieldMapping, defaultValueMap, joinConfig);
     }
 
     public RowTypeInfo getRowTypeInfo() {
@@ -180,10 +199,10 @@ public class RedisLookupFunctionBuilder<T> {
 
     private void inferRowTypeInfo(RedisCommand redisCommand, RowTypeInfo inputRowTypeInfo) {
         Map<String, TypeInformation> typeMap = new LinkedHashMap<>();
-        if (map != null && !map.isEmpty()) {
-            List<String> valueFieldNames = new ArrayList<>(map.keySet());
+        if (targetTypeMap != null && !targetTypeMap.isEmpty()) {
+            List<String> valueFieldNames = new ArrayList<>(targetTypeMap.keySet());
             for (String fieldName : valueFieldNames) {
-                typeMap.put(fieldName, map.get(fieldName));
+                typeMap.put(fieldName, targetTypeMap.get(fieldName));
             }
         }
 

@@ -21,6 +21,7 @@ package org.apache.flink.streaming.connectors.redis.stream;
 import io.lettuce.core.ScoredValue;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.streaming.connectors.redis.config.RedisValueDataStructure;
 import org.apache.flink.streaming.connectors.redis.stream.converter.RedisRowConverter;
@@ -28,6 +29,8 @@ import org.apache.flink.types.Row;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -227,6 +230,100 @@ public class RedisResultWrapper {
         } catch (Exception e) {
             // ignore
         }
+        return null;
+    }
+
+
+    /**
+     * 根据 dataTypes 创建空 Row（支持嵌套 RowTypeInfo）
+     * 兼容旧版本，无默认值
+     */
+    public static Row createEmptyRow(Map<String, TypeInformation> dataTypes) {
+        return createEmptyRow(dataTypes, Collections.emptyMap());
+    }
+
+    /**
+     * 根据 dataTypes 创建 Row，支持默认值（支持嵌套 RowTypeInfo）
+     *
+     * @param dataTypes 字段类型信息
+     * @param defaultValueMap 默认值映射，支持点号分隔的嵌套路径（如 "detail.info"）。
+     *                   如果 TypeInformation 是 int，"1" 会被自动转换为整数 1
+     */
+    public static Row createEmptyRow(Map<String, TypeInformation> dataTypes,
+                                     Map<String, String> defaultValueMap) {
+        if (dataTypes == null) {
+            return Row.withNames();
+        }
+        if (defaultValueMap == null) {
+            defaultValueMap = Collections.emptyMap();
+        }
+
+        Row row = Row.withNames();
+
+        for (Map.Entry<String, TypeInformation> entry : dataTypes.entrySet()) {
+            String fieldName = entry.getKey();
+            TypeInformation<?> typeInfo = entry.getValue();
+
+            // 递归创建字段值，处理默认值和嵌套
+            Object value = createValueWithDefault(typeInfo, fieldName, defaultValueMap);
+            row.setField(fieldName, value);
+        }
+
+        return row;
+    }
+
+    /**
+     * 递归创建字段值，支持嵌套 RowTypeInfo 和默认值
+     *
+     * @param typeInfo 类型信息
+     * @param fieldName 当前字段名（用于匹配 defaultMap 中的 key）
+     * @param defaultMap 当前层级的默认值映射
+     */
+    private static Object createValueWithDefault(TypeInformation<?> typeInfo,
+                                                 String fieldName,
+                                                 Map<String, String> defaultMap) {
+        // 情况1：精确匹配且基本类型 - 直接转换默认值
+        if (defaultMap.containsKey(fieldName) && !(typeInfo instanceof RowTypeInfo)) {
+            String defaultValue = defaultMap.get(fieldName);
+            return RedisRowConverter.dataTypeFromString(typeInfo, defaultValue);
+        }
+
+        // 情况2：嵌套 Row 类型 - 递归处理子字段
+        if (typeInfo instanceof RowTypeInfo) {
+            RowTypeInfo rowTypeInfo = (RowTypeInfo) typeInfo;
+            Row nestedRow = Row.withNames();
+
+            String[] fieldNames = rowTypeInfo.getFieldNames();
+            TypeInformation<?>[] fieldTypes = rowTypeInfo.getFieldTypes();
+
+            // 提取属于当前嵌套 Row 的默认值（以 "fieldName." 开头的 key）
+            Map<String, String> nestedDefaultMap = new HashMap<>();
+            String prefix = fieldName + ".";
+
+            for (Map.Entry<String, String> entry : defaultMap.entrySet()) {
+                String key = entry.getKey();
+                if (key.startsWith(prefix)) {
+                    // 去掉前缀，将剩余部分传递给下一层
+                    // 例如 "detail.info" -> "info"
+                    String nestedKey = key.substring(prefix.length());
+                    nestedDefaultMap.put(nestedKey, entry.getValue());
+                }
+            }
+
+            // 递归创建每个子字段
+            for (int i = 0; i < fieldNames.length; i++) {
+                Object nestedValue = createValueWithDefault(
+                        fieldTypes[i],
+                        fieldNames[i],
+                        nestedDefaultMap
+                );
+                nestedRow.setField(fieldNames[i], nestedValue);
+            }
+
+            return nestedRow;
+        }
+
+        // 情况3：基本类型且无默认值，返回 null
         return null;
     }
 }

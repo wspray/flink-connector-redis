@@ -18,7 +18,6 @@
 
 package org.apache.flink.streaming.connectors.redis.stream;
 
-import org.apache.commons.collections.CollectionUtils;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.shaded.guava31.com.google.common.cache.Cache;
@@ -42,14 +41,13 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-import static org.apache.commons.lang3.BooleanUtils.TRUE;
+import static org.apache.commons.lang3.ObjectUtils.isNotEmpty;
 import static org.apache.flink.streaming.connectors.redis.command.RedisCommand.ZRANGEWITHSCORES;
 import static org.apache.flink.streaming.connectors.redis.command.RedisCommand.ZSCORE;
 import static org.apache.flink.streaming.connectors.redis.config.RedisOptions.FIELD;
@@ -75,9 +73,12 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
     private final long cacheMaxSize;
     private final long cacheTtl;
     private final int maxRetryTimes;
-    private final Map<String, String> valueOverwriteMap;
+    private final Map<String, Boolean> valueOverwriteMap;
     private final boolean valueTypeJson;
-    private final Map<String, TypeInformation> dataTypes;
+    private final LinkedHashMap<String, TypeInformation> targetTypeMap;
+    private final LinkedHashMap<String, TypeInformation> valueTypeMap;
+    private Map<String, String> fieldMapping;
+    private Map<String, String> defaultValueMap;
     private final RedisValueDataStructure redisValueDataStructure;
     private Cache<String, Object> cache;
 
@@ -85,7 +86,10 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
             RedisMapper redisMapper,
             ReadableConfig readableConfig,
             FlinkConfigBase flinkConfigBase,
-            Map<String, TypeInformation> dataTypes,
+            LinkedHashMap<String, TypeInformation> targetTypeMap,
+            LinkedHashMap<String, TypeInformation> valueTypeMap,
+            Map<String, String> fieldMapping,
+            Map<String, String> defaultValueMap,
             RedisJoinConfig redisJoinConfig) {
         Preconditions.checkNotNull(
                 flinkConfigBase, "Redis connection pool config should not be null");
@@ -96,7 +100,13 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
         this.cacheTtl = redisJoinConfig.getCacheTtl();
         this.cacheMaxSize = redisJoinConfig.getCacheMaxSize();
         this.maxRetryTimes = readableConfig.get(RedisOptions.MAX_RETRIES);
-        this.valueOverwriteMap = readableConfig.get(RedisOptions.MERGE_BY_OVERWRITE);
+        this.valueOverwriteMap = readableConfig.get(RedisOptions.MERGE_BY_OVERWRITE)
+                .entrySet()
+                .stream()
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        entry -> Boolean.parseBoolean(entry.getValue())
+                ));
         this.redisValueDataStructure = readableConfig.get(RedisOptions.VALUE_DATA_STRUCTURE);
         this.valueTypeJson = readableConfig.get(RedisOptions.VALUE_TYPE).equalsIgnoreCase("json");
 
@@ -105,7 +115,10 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                 redisCommandDescription, "Redis Mapper data type description can not be null");
         this.redisCommand = redisCommandDescription.getRedisCommand();
 
-        this.dataTypes = dataTypes;
+        this.targetTypeMap = targetTypeMap;
+        this.valueTypeMap = valueTypeMap;
+        this.fieldMapping = fieldMapping;
+        this.defaultValueMap = defaultValueMap;
     }
 
     @Override
@@ -150,18 +163,21 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                                     queryParameter,
                                     result,
                                     redisValueDataStructure,
-                                    dataTypes);
+                                    valueTypeMap);
+                            rows = mapToTargetRows(rows);
                             resultFuture.complete(rows.stream()
                                     .map(r -> mergeRow(input, r))
                                     .collect(Collectors.toList()));
                             return;
                         }
+                        Row row = RedisResultWrapper.createRowDataForHash(
+                                queryParameter,
+                                result,
+                                redisValueDataStructure,
+                                valueTypeMap);
+                        row = mapToTargetRows(row);
                         resultFuture.complete(Collections.singleton(
-                                mergeRow(input, RedisResultWrapper.createRowDataForHash(
-                                        queryParameter,
-                                        result,
-                                        redisValueDataStructure,
-                                        dataTypes))));
+                                mergeRow(input, row)));
                         return;
                     }
                     break;
@@ -226,7 +242,8 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                                                         queryParameter,
                                                         result,
                                                         redisValueDataStructure,
-                                                        dataTypes);
+                                                        valueTypeMap);
+                                        rows = mapToTargetRows(rows);
 
                                         resultFuture.complete(rows.stream()
                                                 .map(r -> mergeRow(input, r))
@@ -241,7 +258,8 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                                                     queryParameter,
                                                     result,
                                                     redisValueDataStructure,
-                                                    dataTypes);
+                                                    valueTypeMap);
+                                    row = mapToTargetRows(row);
                                     resultFuture.complete(Collections.singleton(mergeRow(input, row)));
                                     if (cache != null && result != null) {
                                         cache.put(queryParameter[0], row);
@@ -261,7 +279,8 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                                                         queryParameter,
                                                         result,
                                                         redisValueDataStructure,
-                                                        dataTypes);
+                                                        valueTypeMap);
+                                        rows = mapToTargetRows(rows);
                                         resultFuture.complete(rows.stream()
                                                 .map(r -> mergeRow(input, r))
                                                 .collect(Collectors.toList()));
@@ -280,7 +299,8 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                                                     queryParameter,
                                                     result,
                                                     redisValueDataStructure,
-                                                    dataTypes);
+                                                    valueTypeMap);
+                                    row = mapToTargetRows(row);
                                     resultFuture.complete(Collections.singleton(mergeRow(input, row)));
                                     if (cache != null && result != null) {
                                         String keyForHash =
@@ -306,7 +326,8 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                                                 queryParameter,
                                                 result,
                                                 redisValueDataStructure,
-                                                dataTypes);
+                                                valueTypeMap);
+                                        rows = mapToTargetRows(rows);
                                         resultFuture.complete(rows.stream()
                                                 .map(r -> mergeRow(input, r))
                                                 .collect(Collectors.toList()));
@@ -316,7 +337,8 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                                             queryParameter,
                                             result,
                                             redisValueDataStructure,
-                                            dataTypes);
+                                            valueTypeMap);
+                                    row = mapToTargetRows(row);
                                     resultFuture.complete(Collections.singleton(mergeRow(input, row)));
                                 });
                 return;
@@ -328,6 +350,7 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
                                     Row row =
                                             RedisResultWrapper.createRowDataForSortedSet(
                                                     queryParameter, result, redisValueDataStructure);
+                                    row = mapToTargetRows(row);
                                     resultFuture.complete(Collections.singleton(mergeRow(input, row)));
                                     if (cache != null && result != null) {
                                         String keyForZSore =
@@ -363,33 +386,34 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
         return params.toArray(new String[0]);
     }
 
-    private Row mergeRow(Row left, Row right) {
-        if (left == null || right == null) {
-            return left;
+    private List<Row> mapToTargetRows(List<Row> inputRows) {
+        List<Row> result = new ArrayList<>();
+        for (Row inputRow : inputRows) {
+            result.add(mapToTargetRows(inputRow));
         }
-        Set<String> rightFieldNames = right.getFieldNames(true);
-        if (CollectionUtils.isEmpty(rightFieldNames)) {
-            return left;
-        }
-        Set<String> leftFieldNames = left.getFieldNames(true);
-        if (CollectionUtils.isEmpty(leftFieldNames)) {
-            return left;
-        }
+        return result;
+    }
 
-        Row outRow = Row.withNames();
-        for (String fieldName : leftFieldNames) {
-            outRow.setField(fieldName, left.getField(fieldName));
-        }
-        for (String fieldName : rightFieldNames) {
-            String overwrite = valueOverwriteMap.get(fieldName);
-            if (overwrite != null
-                    && !Objects.equals(overwrite.toLowerCase(), TRUE)
-                    && leftFieldNames.contains(fieldName)) {
-                continue;
+    private Row mapToTargetRows(Row row) {
+        if (isNotEmpty(targetTypeMap)) {
+            Row target = RedisResultWrapper.createEmptyRow(targetTypeMap, defaultValueMap);
+
+            RedisRowMappingUtil.mapFields(target, row, fieldMapping);
+
+            target.setField(VALUE, row.getField(VALUE));
+            if (redisValueDataStructure != RedisValueDataStructure.row) {
+                target.setField(KEY, row.getField(KEY));
+
+                if (redisCommand.name().contains("HGET")) {
+                    target.setField(FIELD, row.getField(FIELD));
+                } else if (redisCommand == ZSCORE || redisCommand == ZRANGEWITHSCORES) {
+                    target.setField(SCORE, row.getField(SCORE));
+                }
             }
-            outRow.setField(fieldName, right.getField(fieldName));
+            return target;
+        } else {
+            return row;
         }
-        return outRow;
     }
 
     private Row expandDefaultRow(Row input) {
@@ -405,13 +429,25 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
             }
         }
 
-        if (dataTypes != null && !dataTypes.isEmpty()) {
-            List<String> valueFieldNames = new ArrayList<>(dataTypes.keySet());
-            for (String fieldName : valueFieldNames) {
-                outRow.setField(fieldName, null);
-            }
+        if (targetTypeMap != null && !targetTypeMap.isEmpty()) {
+            outRow = RedisResultWrapper.createEmptyRow(targetTypeMap, defaultValueMap);
         }
         return mergeRow(input, outRow);
+    }
+
+    private Row mergeRow(Row left, Row right) {
+        valueOverwriteMap.put(VALUE, true);
+
+        if (redisValueDataStructure != RedisValueDataStructure.row) {
+            valueOverwriteMap.put(KEY, true);
+
+            if (redisCommand.name().contains("HGET")) {
+                valueOverwriteMap.put(FIELD, true);
+            } else if (redisCommand == ZSCORE || redisCommand == ZRANGEWITHSCORES) {
+                valueOverwriteMap.put(SCORE, true);
+            }
+        }
+        return RedisRowMappingUtil.mergeRow(left, right, valueOverwriteMap);
     }
 
     @Override
