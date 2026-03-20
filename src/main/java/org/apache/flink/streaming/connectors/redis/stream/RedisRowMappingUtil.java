@@ -1,6 +1,9 @@
 package org.apache.flink.streaming.connectors.redis.stream;
 
 import org.apache.commons.collections.CollectionUtils;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.streaming.connectors.redis.stream.converter.RedisRowConverter;
+import org.apache.flink.table.data.util.DataFormatConverters;
 import org.apache.flink.types.Row;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,6 +13,8 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.apache.commons.lang3.ObjectUtils.isEmpty;
+import static org.apache.flink.streaming.connectors.redis.stream.PlaceholderReplacer.replaceByTag;
+import static org.apache.flink.streaming.connectors.redis.stream.RedisResultWrapper.resolvePathType;
 
 public class RedisRowMappingUtil {
 
@@ -25,16 +30,18 @@ public class RedisRowMappingUtil {
      */
     public static void mapFields(Row target,
                                  Row source,
-                                 Map<String, String> fieldMapping) {
+                                 Map<String, String> fieldMapping,
+                                 Map<String, TypeInformation> targetTypeMap) {
         for (Map.Entry<String, String> entry : fieldMapping.entrySet()) {
             String targetPath = entry.getKey();
-            String sourcePath = entry.getValue();
+            String sourceTemplate = entry.getValue();
 
             // 从源Row获取值
-            Object value = getFieldByPath(source, sourcePath);
-
+            String value = replaceByTag(source, sourceTemplate,null);
+            TypeInformation<?> typeInformation = resolvePathType(targetTypeMap, targetPath);
+            Object targetValue = RedisRowConverter.dataTypeFromString(typeInformation, value);
             // 设置到目标Row
-            setFieldByPath(target, targetPath, value);
+            setFieldByPath(target, targetPath, targetValue);
         }
     }
 

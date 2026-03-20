@@ -398,7 +398,7 @@ public class RedisLookupFunction extends RichAsyncFunction<Row, Row> {
         if (isNotEmpty(targetTypeMap)) {
             Row target = RedisResultWrapper.createEmptyRow(targetTypeMap, defaultValueMap);
 
-            RedisRowMappingUtil.mapFields(target, row, fieldMapping);
+            RedisRowMappingUtil.mapFields(target, row, fieldMapping, targetTypeMap);
 
             target.setField(VALUE, row.getField(VALUE));
             if (redisValueDataStructure != RedisValueDataStructure.row) {

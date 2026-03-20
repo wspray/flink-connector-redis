@@ -28,6 +28,7 @@ import org.apache.flink.streaming.connectors.redis.stream.converter.RedisRowConv
 import org.apache.flink.types.Row;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -325,5 +326,68 @@ public class RedisResultWrapper {
 
         // 情况3：基本类型且无默认值，返回 null
         return null;
+    }
+
+
+    /**
+     * 从 targetTypeMap 中解析路径对应的 TypeInformation
+     *
+     * @param targetTypeMap 类型映射表 (从 JSON 反序列化而来)
+     * @param path          路径字符串，如 "detail.count", "detail.info.addr.information"
+     * @return 路径对应的 TypeInformation
+     * @throws IllegalArgumentException 如果路径无效或类型不匹配
+     */
+    public static TypeInformation<?> resolvePathType(Map<String, TypeInformation> targetTypeMap,
+                                                     String path) {
+
+        if (path == null || path.isEmpty()) {
+            throw new IllegalArgumentException("Path cannot be null or empty");
+        }
+
+        String[] parts = path.split("\\.");
+        if (parts.length == 0) {
+            throw new IllegalArgumentException("Invalid path: " + path);
+        }
+
+        // 获取根类型
+        TypeInformation<?> currentType = targetTypeMap.get(parts[0]);
+        if (currentType == null) {
+            throw new IllegalArgumentException(
+                    "Root field not found in targetTypeMap: " + parts[0]);
+        }
+
+        // 遍历路径的剩余部分
+        for (int i = 1; i < parts.length; i++) {
+            String fieldName = parts[i];
+
+            if (!(currentType instanceof RowTypeInfo)) {
+                throw new IllegalArgumentException(
+                        String.format("Cannot access field '%s' on non-Row type: %s at path segment %d",
+                                fieldName, currentType.getTypeClass().getName(), i));
+            }
+
+            RowTypeInfo rowType = (RowTypeInfo) currentType;
+            currentType = getFieldType(rowType, fieldName);
+        }
+
+        return currentType;
+    }
+
+    /**
+     * 从 RowTypeInfo 中获取指定字段的类型
+     */
+    private static TypeInformation<?> getFieldType(RowTypeInfo rowType, String fieldName) {
+        String[] fieldNames = rowType.getFieldNames();
+        TypeInformation<?>[] fieldTypes = rowType.getFieldTypes();
+
+        for (int i = 0; i < fieldNames.length; i++) {
+            if (fieldNames[i].equals(fieldName)) {
+                return fieldTypes[i];
+            }
+        }
+
+        throw new IllegalArgumentException(
+                String.format("Field '%s' not found in RowTypeInfo. Available fields: %s",
+                        fieldName, Arrays.toString(fieldNames)));
     }
 }
